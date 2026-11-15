@@ -165,6 +165,26 @@ consumers. The portable C++17 macro dispatcher supports up to 64 arguments per
 invocation, including the checked operands; parenthesize operands containing
 unprotected commas, such as template arguments.
 
+#### Optionals and smart pointers
+
+`ENFORCE`, `ENFORCE_THROW` and `ENFORCE_TRAP` also check `std::optional`,
+`std::unique_ptr` and `std::shared_ptr`:
+
+```cpp
+ENFORCE(slot.texture, "no texture in slot", id);   // fails when the optional is empty
+ENFORCE(table[idx], "slot", idx, "is free");        // fails when the pointer is null
+const texture& t = ENFORCE(slot.texture).get();    // the optional's value
+```
+
+- An empty optional fails with "Optional must have a value", a null pointer with
+  "Pointer must not be null", unless a message is given.
+- A named argument is checked in place: it is neither copied nor moved. Move-only
+  optionals and `unique_ptr`s work, and a `shared_ptr`'s use count is untouched.
+- `.get()` returns the optional's value, as for `expected`, and the pointer itself
+  for a smart pointer, as for a raw pointer. It throws at once if the check failed.
+- A temporary argument is moved into the enforcer, so `.get()` on it refers into the
+  enforcer: use it within the same expression, or copy it out.
+
 ### Exception
 
 Enhanced exception throwing with automatic source location and exception chaining:

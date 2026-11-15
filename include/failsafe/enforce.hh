@@ -32,6 +32,11 @@
  * // Convenience functions
  * auto result = enforce_not_null(ptr);
  * auto positive = enforce_positive(value);
+ *
+ * // std::optional, std::unique_ptr, std::shared_ptr: named arguments are checked in place
+ * ENFORCE(slot.texture, "no texture in slot", id);
+ * const texture& t = ENFORCE(slot.texture).get();   // the optional's value
+ * ENFORCE(table[idx], "slot", idx, "is free");
  * @endcode
  */
 #pragma once
@@ -40,6 +45,8 @@
 #include <utility>
 #include <sstream>
 #include <functional>
+#include <memory>
+#include <optional>
 
 #include <failsafe/exception.hh>
 #include <failsafe/detail/string_utils.hh>
@@ -86,6 +93,53 @@ namespace failsafe::enforce {
         decltype(std::declval<T>().error())
     >> = true;
 #endif
+
+    /**
+     * @brief How ENFORCE checks and unwraps a nullable type
+     *
+     * Specialized for std::optional, std::unique_ptr and std::shared_ptr. An optional
+     * unwraps to its value, as an expected does; a smart pointer stays the pointer, as
+     * a raw pointer does. The primary template is empty, so other types are not
+     * nullable_like.
+     */
+    template<typename W>
+    struct nullable_traits {};
+
+    template<typename V>
+    struct nullable_traits<std::optional<V>> {
+        using value_type = V;
+        static bool engaged(const std::optional<V>& o) noexcept { return o.has_value(); }
+        static V& value(std::optional<V>& o) noexcept { return *o; }
+        static const V& value(const std::optional<V>& o) noexcept { return *o; }
+        static const char* description() noexcept { return "Optional must have a value"; }
+    };
+
+    /**
+     * @brief Shared traits for smart pointers: checked for null, returned as the pointer
+     */
+    template<typename P>
+    struct smart_pointer_traits {
+        using value_type = P;
+        static bool engaged(const P& p) noexcept { return p != nullptr; }
+        static P& value(P& p) noexcept { return p; }
+        static const P& value(const P& p) noexcept { return p; }
+        static const char* description() noexcept { return "Pointer must not be null"; }
+    };
+
+    template<typename T, typename D>
+    struct nullable_traits<std::unique_ptr<T, D>> : smart_pointer_traits<std::unique_ptr<T, D>> {};
+
+    template<typename T>
+    struct nullable_traits<std::shared_ptr<T>> : smart_pointer_traits<std::shared_ptr<T>> {};
+
+    /**
+     * @brief True for the types nullable_traits is specialized for
+     */
+    template<typename T, typename = void>
+    inline constexpr bool nullable_like_v = false;
+
+    template<typename T>
+    inline constexpr bool nullable_like_v<T, std::void_t<typename nullable_traits<T>::value_type>> = true;
 
     namespace predicates {
 
@@ -492,10 +546,157 @@ namespace failsafe::enforce {
     };
 
     /**
+     * @brief Enforcer for nullable RVALUE arguments: optional, unique_ptr, shared_ptr
+     *
+     * Owns the moved-in argument, so `ENFORCE(make_thing()).get()` keeps working for
+     * move-only types. get() raises at once when the check failed, so it never
+     * dereferences an empty optional.
+     *
+     * @tparam W The nullable type (see @ref nullable_traits)
+     * @tparam Raiser The raiser policy
+     */
+    template<typename W, typename Raiser = raisers::default_raiser>
+    class nullable_enforcer {
+        using traits = nullable_traits<W>;
+
+    public:
+        using value_type = typename traits::value_type;
+
+        nullable_enforcer(W value, const char* expr, const char* file, int line)
+            : value_(std::move(value))
+            , expr_(expr)
+            , file_(file)
+            , line_(line)
+            , failed_(!traits::engaged(value_)) {
+        }
+
+        ~nullable_enforcer() noexcept(false) {
+            raise_if_failed();
+        }
+
+        template<typename... Args>
+        nullable_enforcer& operator()(Args&&... args) {
+            if (failed_) {
+                handled_ = true;
+                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+            }
+            return *this;
+        }
+
+        operator value_type() const { return get(); }
+
+        value_type& get() {
+            raise_if_failed();
+            return traits::value(value_);
+        }
+
+        const value_type& get() const {
+            raise_if_failed();
+            return traits::value(value_);
+        }
+
+    private:
+        void raise_if_failed() const {
+            if (failed_ && !handled_) {
+                handled_ = true;
+                Raiser::raise(file_, line_, "Enforcement failed: ", expr_, " - ",
+                              traits::description());
+            }
+        }
+
+        W value_;
+        const char* expr_;
+        const char* file_;
+        int line_;
+        bool failed_;
+        mutable bool handled_ = false;
+    };
+
+    /**
+     * @brief Non-owning enforcer for nullable LVALUE arguments: optional, unique_ptr,
+     *        shared_ptr
+     *
+     * References the caller's object in place: a move-only optional or a unique_ptr is
+     * neither copied nor moved, and a shared_ptr's use count is untouched. get()
+     * raises at once when the check failed.
+     *
+     * @tparam W The nullable type, possibly const (see @ref nullable_traits)
+     * @tparam Raiser The raiser policy
+     */
+    template<typename W, typename Raiser = raisers::default_raiser>
+    class nullable_ref_enforcer {
+        using traits = nullable_traits<std::remove_cv_t<W>>;
+
+    public:
+        using value_type = typename traits::value_type;
+
+        nullable_ref_enforcer(W& value, const char* expr, const char* file, int line)
+            : value_(&value)
+            , expr_(expr)
+            , file_(file)
+            , line_(line)
+            , failed_(!traits::engaged(value)) {
+        }
+
+        ~nullable_ref_enforcer() noexcept(false) {
+            raise_if_failed();
+        }
+
+        template<typename... Args>
+        nullable_ref_enforcer& operator()(Args&&... args) {
+            if (failed_) {
+                handled_ = true;
+                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+            }
+            return *this;
+        }
+
+        operator value_type() const { return get(); }
+
+        /// @brief The caller's value: V& for an optional, the pointer itself for a smart pointer
+        decltype(auto) get() const {
+            raise_if_failed();
+            return traits::value(*value_);
+        }
+
+    private:
+        void raise_if_failed() const {
+            if (failed_ && !handled_) {
+                handled_ = true;
+                Raiser::raise(file_, line_, "Enforcement failed: ", expr_, " - ",
+                              traits::description());
+            }
+        }
+
+        W* value_;
+        const char* expr_;
+        const char* file_;
+        int line_;
+        bool failed_;
+        mutable bool handled_ = false;
+    };
+
+    /**
      * @internal
      * @defgroup EnforcerFactories Factory Functions
      * @{
      */
+
+    /**
+     * @brief Create the enforcer for a nullable argument
+     * @internal
+     *
+     * Lvalues are referenced in place; rvalues are moved into the enforcer.
+     */
+    template<typename Raiser, typename T>
+    auto make_nullable_enforcer(T&& value, const char* expr, const char* file, int line) {
+        using W = std::remove_reference_t<T>;
+        if constexpr (std::is_lvalue_reference_v<T>) {
+            return nullable_ref_enforcer<W, Raiser>(value, expr, file, line);
+        } else {
+            return nullable_enforcer<std::remove_cv_t<W>, Raiser>(std::move(value), expr, file, line);
+        }
+    }
     
     /**
      * @brief Create basic enforcer with truth predicate
@@ -531,6 +732,9 @@ namespace failsafe::enforce {
                         std::move(value.error()), expr, file, line);
                 }
             }
+        } else if constexpr (nullable_like_v<std::decay_t<T>>) {
+            return make_nullable_enforcer<raisers::default_raiser>(
+                std::forward<T>(value), expr, file, line);
         } else {
             bool passed = predicates::truth::check(value);
             return enforcer<std::decay_t<T>>(
@@ -573,6 +777,9 @@ namespace failsafe::enforce {
                         std::move(value.error()), expr, file, line);
                 }
             }
+        } else if constexpr (nullable_like_v<std::decay_t<T>>) {
+            return make_nullable_enforcer<raisers::exception_raiser<Exception>>(
+                std::forward<T>(value), expr, file, line);
         } else {
             bool passed = predicates::truth::check(value);
             return enforcer<std::decay_t<T>, predicates::truth,
@@ -612,6 +819,9 @@ namespace failsafe::enforce {
                         std::move(value.error()), expr, file, line);
                 }
             }
+        } else if constexpr (nullable_like_v<std::decay_t<T>>) {
+            return make_nullable_enforcer<raisers::trap_raiser>(
+                std::forward<T>(value), expr, file, line);
         } else {
             bool passed = predicates::truth::check(value);
             return enforcer<std::decay_t<T>, predicates::truth, raisers::trap_raiser>(
