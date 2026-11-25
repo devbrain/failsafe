@@ -15,7 +15,7 @@ Failsafe is a modern C++ header-only library providing robust error handling and
 - **Flexible exception system** with debug trap modes
 - **Portable source location** handling (C++20, builtins, or macros)
 - **Compile-time type names** for diagnostics, without RTTI
-- **Multiple logger backends** (stderr, POCO, gRPC/Abseil)
+- **Multiple logger backends** (stderr, SDL, POCO, gRPC/Abseil, and a scoped capture for tests)
 - **Unified expected type** - Seamless std::expected (C++23) with tl::expected fallback
 - **Header-only** - No linking required
 - **C++17/20 compatible** - Works with both standards
@@ -448,6 +448,30 @@ logger::grpc::sync_grpc_verbosity();
 
 // All gRPC logs now go through failsafe logger
 ```
+
+### Capturing Messages in Tests
+
+```cpp
+#include <failsafe/logger/backend/capture_backend.hh>
+
+{
+    failsafe::logger::backends::scoped_log_capture logs;   // the level in force is kept
+    run_the_code_under_test();
+    CHECK(logs.count("is undefined") == 1);                 // messages containing the text
+    CHECK(logs.count_at(LOGGER_LEVEL_ERROR) == 1);
+    auto records = logs.records();                          // level, category, file, line, message, thread
+}   // the backend in place before comes back: not the default one
+```
+
+`scoped_log_capture(LOGGER_LEVEL_DEBUG)` forces a level while it lives and puts the previous
+one back. Captures nest, ending in reverse order.
+
+### Changing the Backend While Other Threads Log
+
+`set_backend()`, `reset_backend()` and `exchange_backend()` are thread-safe: each message
+calls the backend through a reference of its own, so a backend that is replaced stays alive
+until the calls already running in it return. `exchange_backend()` returns the backend it
+replaced, so code can put exactly that one back.
 
 ## Advanced Usage
 

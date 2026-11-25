@@ -46,6 +46,7 @@
 #include <utility>
 #include <functional>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <iostream>
 #include <mutex>
@@ -191,10 +192,19 @@ namespace failsafe::logger {
      *
      * @note min_level is initialized to LOGGER_LEVEL_TRACE (0) to allow all messages by default.
      *       Use LOGGER_MIN_LEVEL for compile-time filtering in the LOG_* macros.
+     *
+     * @note The backend is changed only through set_backend(), reset_backend() and
+     *       exchange_backend(), which may run while other threads log: each message takes its
+     *       own reference to the backend under @ref backend_mutex and calls it outside the lock,
+     *       so a backend that is replaced stays alive until the calls already in it return.
      */
     struct LoggerConfig {
-        /** @brief Current logging backend */
-        LoggerBackend backend = internal::default_cerr_backend;
+        /** @brief Guards @ref backend: held only to copy or replace the pointer, never during a call */
+        std::mutex backend_mutex;
+
+        /** @brief Current logging backend; never null */
+        std::shared_ptr <const LoggerBackend> backend =
+            std::make_shared <const LoggerBackend>(internal::default_cerr_backend);
 
         /** @brief Minimum runtime log level (atomic for thread safety) */
         std::atomic <int> min_level{LOGGER_LEVEL_TRACE};
@@ -213,9 +223,42 @@ namespace failsafe::logger {
     }
 
     /**
+     * @brief Install @p next as the backend and return the one it replaces
+     *
+     * The primitive under set_backend() and reset_backend(), for code that must put back
+     * exactly what it replaced (a scoped capture, a test fixture): install, then later pass
+     * the returned pointer back. A null @p next, or one holding an empty function, installs
+     * the default cerr backend. Thread-safe: other threads may log meanwhile; a call already
+     * running in the replaced backend finishes there, and the backend lives until it does.
+     *
+     * @param next The backend to install
+     * @return The backend in place before; never null
+     */
+    inline std::shared_ptr <const LoggerBackend> exchange_backend(std::shared_ptr <const LoggerBackend> next) {
+        if (!next || !*next) {
+            next = std::make_shared <const LoggerBackend>(internal::default_cerr_backend);
+        }
+        auto& config = get_config();
+        std::lock_guard <std::mutex> lock(config.backend_mutex);
+        config.backend.swap(next);
+        return next;
+    }
+
+    /**
+     * @brief The backend in place now; never null. Thread-safe.
+     */
+    inline std::shared_ptr <const LoggerBackend> current_backend() {
+        auto& config = get_config();
+        std::lock_guard <std::mutex> lock(config.backend_mutex);
+        return config.backend;
+    }
+
+    /**
      * @brief Set a new logger backend
      * 
      * @param backend New backend function or nullptr to reset to default
+     *
+     * Thread-safe: other threads may log meanwhile (see exchange_backend()).
      * 
      * @note For pre-built backends with advanced features, see:
      * - cerr_backend.hh for stderr output with colors, timestamps, thread IDs
@@ -235,12 +278,8 @@ namespace failsafe::logger {
      * @endcode
      */
     inline void set_backend(LoggerBackend backend) {
-        if (backend) {
-            get_config().backend = std::move(backend);
-        } else {
-            // Reset to default if null backend provided
-            get_config().backend = internal::default_cerr_backend;
-        }
+        // Null resets to the default backend (exchange_backend() does that).
+        exchange_backend(std::make_shared <const LoggerBackend>(std::move(backend)));
     }
 
     /**
@@ -254,7 +293,7 @@ namespace failsafe::logger {
      * @endcode
      */
     inline void reset_backend() {
-        get_config().backend = internal::default_cerr_backend;
+        exchange_backend(nullptr);
     }
 
     /**
@@ -317,9 +356,11 @@ namespace failsafe::logger {
                 return;
             }
 
-            // Concatenate args and call backend
+            // Concatenate args and call backend: a reference of this message's own, so a
+            // set_backend() on another thread cannot destroy the backend while it runs here
             std::string message = failsafe::detail::build_message(std::forward <Args>(args)...);
-            get_config().backend(level, category, file, line, message);
+            const auto backend = current_backend();
+            (*backend)(level, category, file, line, message);
         }
     }
 
