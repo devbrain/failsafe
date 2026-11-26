@@ -29,15 +29,16 @@ namespace failsafe {
     struct type_name {
     private:
         static constexpr auto get() noexcept {
-            // clang-cl also defines _MSC_VER: use Clang's signature format first.
-#if defined(__clang__)
+            // clang-cl also defines _MSC_VER: use the GCC/Clang signature format first.
+#if defined(__clang__) || defined(__GNUC__)
+            // GCC writes "[with T = ...]", Clang "[T = ...]". Told apart by the signature, not
+            // by the macros: an IDE's clangd that emulates GCC (CLion's) defines __GNUC__ but
+            // not __clang__. A deduced return type avoids GCC's extra string_view alias binding.
             constexpr std::string_view signature{__PRETTY_FUNCTION__};
-            constexpr std::string_view prefix{"[T = "};
-            constexpr std::string_view suffix{"]"};
-#elif defined(__GNUC__)
-            // A deduced return type avoids GCC's extra string_view alias binding.
-            constexpr std::string_view signature{__PRETTY_FUNCTION__};
-            constexpr std::string_view prefix{"[with T = "};
+            constexpr std::string_view gcc_prefix{"[with T = "};
+            constexpr std::string_view clang_prefix{"[T = "};
+            constexpr std::string_view prefix =
+                signature.find(gcc_prefix) != std::string_view::npos ? gcc_prefix : clang_prefix;
             constexpr std::string_view suffix{"]"};
 #elif defined(_MSC_VER)
             constexpr std::string_view signature{__FUNCSIG__};
