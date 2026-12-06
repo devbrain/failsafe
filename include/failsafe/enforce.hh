@@ -713,22 +713,22 @@ namespace failsafe::enforce {
         if constexpr (expected_like_v<std::decay_t<T>>) {
 #endif
             using value_type = std::decay_t<decltype(*value)>;
-            using error_type = std::decay_t<decltype(value.error())>;
+            using failure_type = std::decay_t<decltype(value.error())>;
             if constexpr (std::is_lvalue_reference_v<T>) {
                 // lvalue: reference the value in place, never move it out of the caller
                 if (value.has_value()) {
-                    return expected_ref_enforcer<value_type, error_type>(
+                    return expected_ref_enforcer<value_type, failure_type>(
                         &*value, expr, file, line);
                 } else {
-                    return expected_ref_enforcer<value_type, error_type>(
+                    return expected_ref_enforcer<value_type, failure_type>(
                         value.error(), expr, file, line);
                 }
             } else {
                 if (value.has_value()) {
-                    return expected_enforcer<value_type, error_type>(
+                    return expected_enforcer<value_type, failure_type>(
                         std::move(*value), true, expr, file, line);
                 } else {
-                    return expected_enforcer<value_type, error_type>(
+                    return expected_enforcer<value_type, failure_type>(
                         std::move(value.error()), expr, file, line);
                 }
             }
@@ -754,25 +754,25 @@ namespace failsafe::enforce {
         if constexpr (expected_like_v<std::decay_t<T>>) {
 #endif
             using value_type = std::decay_t<decltype(*value)>;
-            using error_type = std::decay_t<decltype(value.error())>;
+            using failure_type = std::decay_t<decltype(value.error())>;
             if constexpr (std::is_lvalue_reference_v<T>) {
                 // lvalue: reference the value in place, never move it out of the caller
                 if (value.has_value()) {
-                    return expected_ref_enforcer<value_type, error_type,
+                    return expected_ref_enforcer<value_type, failure_type,
                                                  raisers::exception_raiser<Exception>>(
                         &*value, expr, file, line);
                 } else {
-                    return expected_ref_enforcer<value_type, error_type,
+                    return expected_ref_enforcer<value_type, failure_type,
                                                  raisers::exception_raiser<Exception>>(
                         value.error(), expr, file, line);
                 }
             } else {
                 if (value.has_value()) {
-                    return expected_enforcer<value_type, error_type,
+                    return expected_enforcer<value_type, failure_type,
                                              raisers::exception_raiser<Exception>>(
                         std::move(*value), true, expr, file, line);
                 } else {
-                    return expected_enforcer<value_type, error_type,
+                    return expected_enforcer<value_type, failure_type,
                                              raisers::exception_raiser<Exception>>(
                         std::move(value.error()), expr, file, line);
                 }
@@ -800,22 +800,22 @@ namespace failsafe::enforce {
         if constexpr (expected_like_v<std::decay_t<T>>) {
 #endif
             using value_type = std::decay_t<decltype(*value)>;
-            using error_type = std::decay_t<decltype(value.error())>;
+            using failure_type = std::decay_t<decltype(value.error())>;
             if constexpr (std::is_lvalue_reference_v<T>) {
                 // lvalue: reference the value in place, never move it out of the caller
                 if (value.has_value()) {
-                    return expected_ref_enforcer<value_type, error_type, raisers::trap_raiser>(
+                    return expected_ref_enforcer<value_type, failure_type, raisers::trap_raiser>(
                         &*value, expr, file, line);
                 } else {
-                    return expected_ref_enforcer<value_type, error_type, raisers::trap_raiser>(
+                    return expected_ref_enforcer<value_type, failure_type, raisers::trap_raiser>(
                         value.error(), expr, file, line);
                 }
             } else {
                 if (value.has_value()) {
-                    return expected_enforcer<value_type, error_type, raisers::trap_raiser>(
+                    return expected_enforcer<value_type, failure_type, raisers::trap_raiser>(
                         std::move(*value), true, expr, file, line);
                 } else {
-                    return expected_enforcer<value_type, error_type, raisers::trap_raiser>(
+                    return expected_enforcer<value_type, failure_type, raisers::trap_raiser>(
                         std::move(value.error()), expr, file, line);
                 }
             }
