@@ -202,6 +202,13 @@ if(NEUTRINO_FAILSAFE_INSTALL)
         endif()
         list(APPEND _failsafe_export_deps "${_utf8cpp_target}")
     endif()
+    if(TARGET tl::expected)
+        get_target_property(_expected_target tl::expected ALIASED_TARGET)
+        if(NOT _expected_target)
+            set(_expected_target tl::expected)
+        endif()
+        list(APPEND _failsafe_export_deps "${_expected_target}")
+    endif()
     if(NEUTRINO_FAILSAFE_USE_CPPTRACE AND TARGET cpptrace::cpptrace)
         get_target_property(_cpptrace_target cpptrace::cpptrace ALIASED_TARGET)
         if(NOT _cpptrace_target)
@@ -213,10 +220,22 @@ if(NEUTRINO_FAILSAFE_INSTALL)
         install(TARGETS ${_failsafe_export_deps} EXPORT failsafeTargets)
     endif()
 
-    set(_failsafe_install_deps
-        "find_dependency(termcolor REQUIRED)"
-        "find_dependency(utf8cpp REQUIRED)"
-    )
+    # termcolor and tl::expected are header-only and have no package of their own:
+    # neutrino-cmake fetched their headers and declared their targets in this build,
+    # so failsafe installs their headers with the targets it exports.
+    FetchContent_GetProperties(termcolor)
+    FetchContent_GetProperties(expected)
+    if(NOT termcolor_POPULATED OR NOT expected_POPULATED)
+        message(FATAL_ERROR "failsafe installs termcolor's and tl::expected's headers: "
+            "they must come from neutrino-cmake's deps/termcolor.cmake and deps/expected.cmake")
+    endif()
+    install(DIRECTORY "${termcolor_SOURCE_DIR}/termcolor"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(DIRECTORY "${expected_SOURCE_DIR}/include/tl"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+    # termcolor, utf8cpp and tl::expected are in failsafeTargets: no find_dependency for them.
+    set(_failsafe_install_deps "")
     if(NEUTRINO_FAILSAFE_USE_CPPTRACE)
         list(APPEND _failsafe_install_deps "find_dependency(cpptrace REQUIRED)")
     endif()

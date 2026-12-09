@@ -152,3 +152,41 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --build-config Debug --output-on-failure
+
+  install:
+    runs-on: ubuntu-24.04
+    name: Ubuntu - GCC 13 (install + find_package)
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-13
+          echo "CC=gcc-13" >> $GITHUB_ENV
+          echo "CXX=g++-13" >> $GITHUB_ENV
+
+      - name: Configure CMake
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNEUTRINO_FAILSAFE_BUILD_TESTS=OFF \
+            -DNEUTRINO_FAILSAFE_INSTALL=ON
+
+      - name: Install
+        run: |
+          cmake --build build --config Release
+          cmake --install build --prefix "$GITHUB_WORKSPACE/prefix"
+
+      # find_package(failsafe) alone must bring the shipped dependencies: tl::expected
+      # (C++17) and std::expected (C++23) builds of a consumer.
+      - name: Build and run a consumer of the installed package
+        run: |
+          for std in 17 23; do
+            cmake -S test/install_consumer -B consumer-$std \
+              -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/prefix" \
+              -DCMAKE_CXX_STANDARD=$std
+            cmake --build consumer-$std
+            ./consumer-$std/failsafe_install_consumer
+          done
