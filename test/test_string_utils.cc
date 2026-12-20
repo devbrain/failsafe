@@ -72,10 +72,17 @@ TEST_SUITE("string_utils") {
         }
 
         SUBCASE("non-ASCII path is written as UTF-8") {
-            // Cyrillic and Greek together: no single Windows ANSI code page holds both
-            const auto& name = u8"каталог_λ/файл.txt";
+            // Cyrillic and Greek together ("каталог_λ/файл.txt"): no single Windows ANSI code
+            // page holds both. Spelled with escapes, which mean the same characters however the
+            // compiler reads the source (MSVC reads it in the ANSI code page without /utf-8), and
+            // the path made from UTF-16: in C++17 a u8 literal is char, which a path reads in that
+            // code page too.
+            const fs::path path(u"\u043A\u0430\u0442\u0430\u043B\u043E\u0433_\u03BB/\u0444\u0430\u0439\u043B.txt");
+            const auto& name = u8"\u043A\u0430\u0442\u0430\u043B\u043E\u0433_\u03BB/\u0444\u0430\u0439\u043B.txt";
             const std::string expected(std::begin(name), std::end(name) - 1);
-            CHECK(build_message("Path:", fs::path(name)) == "Path: " + expected);
+            CHECK(expected == "\xD0\xBA\xD0\xB0\xD1\x82\xD0\xB0\xD0\xBB\xD0\xBE\xD0\xB3_\xCE\xBB/"
+                              "\xD1\x84\xD0\xB0\xD0\xB9\xD0\xBB.txt");
+            CHECK(build_message("Path:", path) == "Path: " + expected);
         }
 
         SUBCASE("path with spaces") {
