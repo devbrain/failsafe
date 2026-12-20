@@ -1071,9 +1071,13 @@ namespace failsafe::detail {
                 oss << value;
             }
         }
-        // Handle std::filesystem::path
+        // Handle std::filesystem::path: written as UTF-8. string() would give the native narrow
+        // encoding, on Windows the ANSI code page, which garbles non-ASCII names and throws on
+        // characters the code page lacks. (u8string() is std::string in C++17, std::u8string
+        // in C++20; copying its characters works for both.)
         else if constexpr (std::is_same_v <DecayT, std::filesystem::path>) {
-            oss << value.string();
+            const auto utf8 = value.u8string();
+            oss << std::string(utf8.begin(), utf8.end());
         }
         // Handle std::chrono::duration types
 #if FAILSAFE_HAS_CONCEPTS

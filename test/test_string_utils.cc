@@ -6,6 +6,7 @@
 #include <chrono>
 #include <optional>
 #include <variant>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <utility>
@@ -68,6 +69,13 @@ TEST_SUITE("string_utils") {
         SUBCASE("empty path") {
             fs::path path;
             CHECK(build_message("Empty:", path) == "Empty: ");
+        }
+
+        SUBCASE("non-ASCII path is written as UTF-8") {
+            // Cyrillic and Greek together: no single Windows ANSI code page holds both
+            const auto& name = u8"каталог_λ/файл.txt";
+            const std::string expected(std::begin(name), std::end(name) - 1);
+            CHECK(build_message("Path:", fs::path(name)) == "Path: " + expected);
         }
 
         SUBCASE("path with spaces") {
