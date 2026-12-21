@@ -1,6 +1,8 @@
 #include <failsafe/detail/string_utils.hh>
 #include <doctest/doctest.h>
 
+#include <chrono>
+#include <filesystem>
 #include <vector>
 #include <map>
 #include <set>

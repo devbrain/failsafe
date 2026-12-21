@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include <failsafe/detail/string_utils.hh>
+#include <filesystem>
 #include <limits>
 
 using namespace failsafe::detail;

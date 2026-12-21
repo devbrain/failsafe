@@ -7,6 +7,7 @@
  */
 
 #include <failsafe/failsafe.hh>
+#include <chrono>
 #include <iostream>
 #include <vector>
 #include <cstdio>

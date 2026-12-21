@@ -4,13 +4,17 @@
  */
 #pragma once
 
+// No <chrono> or <filesystem>: paths, durations and time points are recognised by their members,
+// and a caller that passes one has included its header already. Those two headers cost about a
+// second of compile time in every file that includes this one (and so every file that uses ENFORCE).
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <ratio>
 #include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <filesystem>
-#include <chrono>
 #include <optional>
 #include <variant>
 #include <iomanip>
@@ -20,12 +24,6 @@
 #include <tuple>
 #include <vector>
 #include <array>
-#include <list>
-#include <deque>
-#include <set>
-#include <map>
-#include <unordered_set>
-#include <unordered_map>
 #include <failsafe/type_name.hh>
 
 #if defined(FAILSAFE_USE_MAGIC_ENUM) && FAILSAFE_USE_MAGIC_ENUM
@@ -64,7 +62,6 @@
 // C++20 feature detection
 #if __cplusplus >= 202002L
     #include <concepts>
-    #include <ranges>
     #define FAILSAFE_HAS_CONCEPTS 1
 #else
     #define FAILSAFE_HAS_CONCEPTS 0
@@ -323,6 +320,17 @@ namespace failsafe::detail {
         return oct_format<std::remove_cvref_t<T>>{std::forward<T>(value), width, show_base};
     }
 
+    // A std::ratio, the period of the standard durations and clocks. A unit is named and a calendar
+    // time worked out only for those: a duration of another library (boost::chrono) counts ticks.
+    template<typename T>
+    struct is_ratio : std::false_type {};
+
+    template<std::intmax_t Num, std::intmax_t Den>
+    struct is_ratio<std::ratio<Num, Den>> : std::true_type {};
+
+    template<typename T>
+    inline constexpr bool is_ratio_v = is_ratio<T>::value;
+
     /**
      * @brief Type traits for container detection (C++17/20 compatible)
      */
@@ -480,6 +488,59 @@ namespace failsafe::detail {
     
     template<typename T>
     inline constexpr bool is_pair_v = is_pair<T>::value;
+
+    // Detection for std::filesystem::path, by its members (see the includes)
+    template<typename T, typename = void>
+    struct is_path_like : std::false_type {};
+
+    template<typename T>
+    struct is_path_like<T, std::void_t<
+        typename T::string_type,
+        decltype(std::declval<const T&>().native()),
+        decltype(std::declval<const T&>().u8string())>
+    > : std::true_type {};
+
+    template<typename T>
+    inline constexpr bool is_path_like_v = is_path_like<T>::value;
+
+    // Detection for std::chrono::duration, by its members
+    template<typename T, typename = void>
+    struct is_duration_like : std::false_type {};
+
+    template<typename T>
+    struct is_duration_like<T, std::void_t<
+        typename T::rep,
+        typename T::period,
+        decltype(std::declval<const T&>().count())>
+    > : std::true_type {};
+
+    template<typename T>
+    inline constexpr bool is_duration_like_v = is_duration_like<T>::value;
+
+    // Detection for std::chrono::time_point, by its members
+    template<typename T, typename = void>
+    struct is_time_point_like : std::false_type {};
+
+    template<typename T>
+    struct is_time_point_like<T, std::void_t<
+        decltype(std::declval<const T&>().time_since_epoch())>
+    > : std::true_type {};
+
+    template<typename T>
+    inline constexpr bool is_time_point_like_v = is_time_point_like<T>::value;
+
+    // A time point whose clock tells calendar time: std::chrono::system_clock has to_time_t
+    template<typename T, typename = void>
+    struct has_calendar_clock : std::false_type {};
+
+    template<typename T>
+    struct has_calendar_clock<T, std::void_t<
+        typename T::clock::period,
+        decltype(T::clock::to_time_t(std::declval<const T&>()))>
+    > : is_ratio<typename T::clock::period> {};
+
+    template<typename T>
+    inline constexpr bool has_calendar_clock_v = has_calendar_clock<T>::value;
 #endif
 
     /**
@@ -1075,60 +1136,70 @@ namespace failsafe::detail {
         // encoding, on Windows the ANSI code page, which garbles non-ASCII names and throws on
         // characters the code page lacks. (u8string() is std::string in C++17, std::u8string
         // in C++20; copying its characters works for both.)
-        else if constexpr (std::is_same_v <DecayT, std::filesystem::path>) {
+#if FAILSAFE_HAS_CONCEPTS
+        else if constexpr (requires { typename DecayT::string_type; value.native(); value.u8string(); }) {
+#else
+        else if constexpr (is_path_like_v<DecayT>) {
+#endif
             const auto utf8 = value.u8string();
             oss << std::string(utf8.begin(), utf8.end());
         }
-        // Handle std::chrono::duration types
+        // Handle std::chrono::duration types: the unit comes from the tick period
 #if FAILSAFE_HAS_CONCEPTS
         else if constexpr (requires { typename DecayT::rep; typename DecayT::period; value.count(); }) {
 #else
-        else if constexpr (std::is_same_v<DecayT, std::chrono::nanoseconds> ||
-                          std::is_same_v<DecayT, std::chrono::microseconds> ||
-                          std::is_same_v<DecayT, std::chrono::milliseconds> ||
-                          std::is_same_v<DecayT, std::chrono::seconds> ||
-                          std::is_same_v<DecayT, std::chrono::minutes> ||
-                          std::is_same_v<DecayT, std::chrono::hours>) {
+        else if constexpr (is_duration_like_v<DecayT>) {
 #endif
-            if constexpr (std::is_same_v <DecayT, std::chrono::nanoseconds>) {
-                oss << value.count() << "ns";
-            } else if constexpr (std::is_same_v <DecayT, std::chrono::microseconds>) {
-                oss << value.count() << "us";
-            } else if constexpr (std::is_same_v <DecayT, std::chrono::milliseconds>) {
-                oss << value.count() << "ms";
-            } else if constexpr (std::is_same_v <DecayT, std::chrono::seconds>) {
-                oss << value.count() << "s";
-            } else if constexpr (std::is_same_v <DecayT, std::chrono::minutes>) {
-                oss << value.count() << "min";
-            } else if constexpr (std::is_same_v <DecayT, std::chrono::hours>) {
-                oss << value.count() << "h";
+            using period = typename DecayT::period;
+            oss << value.count();
+            if constexpr (!is_ratio_v <period>) {
+                oss << " ticks";
+            } else if constexpr (std::ratio_equal_v <period, std::nano>) {
+                oss << "ns";
+            } else if constexpr (std::ratio_equal_v <period, std::micro>) {
+                oss << "us";
+            } else if constexpr (std::ratio_equal_v <period, std::milli>) {
+                oss << "ms";
+            } else if constexpr (std::ratio_equal_v <period, std::ratio <1>>) {
+                oss << "s";
+            } else if constexpr (std::ratio_equal_v <period, std::ratio <60>>) {
+                oss << "min";
+            } else if constexpr (std::ratio_equal_v <period, std::ratio <3600>>) {
+                oss << "h";
             } else {
                 // Generic duration handling
-                oss << value.count() << " ticks";
+                oss << " ticks";
             }
         }
         // Handle std::chrono::time_point
 #if FAILSAFE_HAS_CONCEPTS
         else if constexpr (requires { value.time_since_epoch(); }) {
 #else
-        else if constexpr (std::is_same_v<DecayT, std::chrono::system_clock::time_point> ||
-                          std::is_same_v<DecayT, std::chrono::steady_clock::time_point> ||
-                          std::is_same_v<DecayT, std::chrono::high_resolution_clock::time_point>) {
+        else if constexpr (is_time_point_like_v<DecayT>) {
 #endif
-            // Convert to system_clock time_point if possible
-            if constexpr (std::is_convertible_v <DecayT, std::chrono::system_clock::time_point>) {
-                auto tp = std::chrono::system_clock::time_point(value);
-                auto time_t = std::chrono::system_clock::to_time_t(tp);
+            // A time point of a clock that tells calendar time (std::chrono::system_clock has
+            // to_time_t) is written as calendar time
+#if FAILSAFE_HAS_CONCEPTS
+            if constexpr (requires {
+                DecayT::clock::to_time_t(value);
+                requires is_ratio_v <typename DecayT::clock::period>;
+            }) {
+#else
+            if constexpr (has_calendar_clock_v<DecayT>) {
+#endif
+                using clock = typename DecayT::clock;
+                const typename clock::time_point tp = value;
+                const auto time_t = clock::to_time_t(tp);
 
-                // Get milliseconds part
-                auto ms = std::chrono::duration_cast <std::chrono::milliseconds>(
-                              tp.time_since_epoch()) % 1000;
+                // Get milliseconds part: the clock's ticks scaled to milliseconds
+                using ticks_to_ms = std::ratio_divide <typename clock::period, std::milli>;
+                const auto ms = tp.time_since_epoch().count() * ticks_to_ms::num / ticks_to_ms::den % 1000;
 
                 // Format as ISO 8601
                 std::tm tm{};
                 safe_gmtime(&time_t, &tm);
                 oss << std::put_time(&tm, "%Y-%m-%dT%H:%M:%S");
-                oss << '.' << std::setfill('0') << std::setw(3) << ms.count() << 'Z';
+                oss << '.' << std::setfill('0') << std::setw(3) << ms << 'Z';
             } else {
                 // For other clocks, just output the duration since epoch
                 auto duration = value.time_since_epoch();

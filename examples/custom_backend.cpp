@@ -8,7 +8,9 @@
 
 #include <failsafe/logger.hh>
 #include <failsafe/logger/backend/cerr_backend.hh>
+#include <chrono>
 #include <fstream>
+#include <set>
 #include <queue>
 #include <mutex>
 #include <thread>

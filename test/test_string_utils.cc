@@ -4,17 +4,53 @@
 
 #include <filesystem>
 #include <chrono>
+#include <ctime>
+#include <ratio>
 #include <optional>
 #include <variant>
 #include <iterator>
 #include <string>
 #include <vector>
+#include <list>
+#include <deque>
+#include <set>
+#include <map>
+#include <unordered_set>
 #include <utility>
 #include <tuple>
 
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
+// A duration and a clock of another library (as boost::chrono's): their period is not a std::ratio
+namespace foreign_time {
+    struct frame_period {
+        static constexpr int num = 1;
+        static constexpr int den = 60;
+    };
+
+    struct frame_count {
+        using rep = int;
+        using period = frame_period;
+        int frames;
+        [[nodiscard]] int count() const { return frames; }
+    };
+
+    struct frame_clock;
+
+    struct frame_time {
+        using clock = frame_clock;
+        using duration = frame_count;
+        frame_count since_start;
+        [[nodiscard]] frame_count time_since_epoch() const { return since_start; }
+    };
+
+    struct frame_clock {
+        using period = frame_period;
+        using time_point = frame_time;
+        [[nodiscard]] static std::time_t to_time_t(const frame_time&) { return 0; }
+    };
+}
 
 TEST_SUITE("string_utils") {
     using namespace failsafe::detail;
@@ -125,6 +161,21 @@ TEST_SUITE("string_utils") {
         SUBCASE("mixed durations") {
             CHECK(build_message("Times:", 100ms, 5s, 2min) == "Times: 100ms 5s 2min");
         }
+
+        SUBCASE("the unit comes from the tick period, whatever the representation") {
+            CHECK(build_message("Duration:", std::chrono::duration <double, std::milli>(7.5)) == "Duration: 7.5ms");
+            CHECK(build_message("Duration:", std::chrono::duration <int, std::micro>(3)) == "Duration: 3us");
+            CHECK(build_message("Duration:", std::chrono::duration <short, std::ratio <60>>(4)) == "Duration: 4min");
+        }
+
+        SUBCASE("a period without a unit name counts ticks") {
+            using frames = std::chrono::duration <int, std::ratio <1, 30>>;
+            CHECK(build_message("Duration:", frames(4)) == "Duration: 4 ticks");
+        }
+
+        SUBCASE("a duration of another library counts ticks") {
+            CHECK(build_message("Duration:", foreign_time::frame_count{4}) == "Duration: 4 ticks");
+        }
     }
 
     TEST_CASE("build_message with chrono time_point") {
@@ -134,6 +185,16 @@ TEST_SUITE("string_utils") {
             std::string result = build_message("Time:", tp);
             // Should be formatted as ISO 8601 with milliseconds
             CHECK(result == "Time: 1970-01-01T00:00:00.000Z");
+        }
+
+        SUBCASE("system clock time point with milliseconds") {
+            const auto tp = std::chrono::system_clock::time_point(1700000000123ms);
+            CHECK(build_message("Time:", tp) == "Time: 2023-11-14T22:13:20.123Z");
+        }
+
+        SUBCASE("system clock time point counted in seconds") {
+            const std::chrono::time_point <std::chrono::system_clock, std::chrono::seconds> tp(1700000000s);
+            CHECK(build_message("Time:", tp) == "Time: 2023-11-14T22:13:20.000Z");
         }
 
         SUBCASE("current time") {
@@ -151,6 +212,11 @@ TEST_SUITE("string_utils") {
             std::string result = build_message("Steady:", tp);
             // Should show duration since epoch
             CHECK(result.find("since epoch") != std::string::npos);
+        }
+
+        SUBCASE("a time point of another library counts ticks since its epoch") {
+            const foreign_time::frame_time tp{foreign_time::frame_count{9}};
+            CHECK(build_message("Time:", tp) == "Time: 9 ticks since epoch");
         }
     }
 
