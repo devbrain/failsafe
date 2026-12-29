@@ -74,8 +74,6 @@ TEST_SUITE("Enum formatting with magic_enum") {
     TEST_CASE("Enforcement and exception messages accept enums") {
         CHECK_THROWS_WITH_AS(ENFORCE(false, "State:", status::failed),
                              doctest::Contains("State: failed"), std::runtime_error);
-        CHECK_THROWS_WITH_AS(ENFORCE(false)("State:", status::failed),
-                             doctest::Contains("State: failed"), std::runtime_error);
         CHECK_THROWS_WITH_AS(THROW(std::runtime_error, "State:", status::failed),
                              doctest::Contains("State: failed"), std::runtime_error);
         failsafe::expected<int, status> result = failsafe::make_unexpected(status::failed);
@@ -119,8 +117,6 @@ TEST_SUITE("Enum formatting without magic_enum") {
 
     TEST_CASE("Enforcement and exception messages accept enums") {
         CHECK_THROWS_WITH_AS(ENFORCE(false, "State:", status::failed),
-                             doctest::Contains("State: (enum_tests::status:1)"), std::runtime_error);
-        CHECK_THROWS_WITH_AS(ENFORCE(false)("State:", status::failed),
                              doctest::Contains("State: (enum_tests::status:1)"), std::runtime_error);
         CHECK_THROWS_WITH_AS(THROW(std::runtime_error, "State:", status::failed),
                              doctest::Contains("State: (enum_tests::status:1)"), std::runtime_error);

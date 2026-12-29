@@ -32,14 +32,12 @@ TEST_SUITE("Enforce Mechanism") {
         }
         
         SUBCASE("Default message on destruction") {
-            // Note: Throwing from destructor will call terminate()
-            // So we can't test this case directly without terminating the program
-            // Instead, let's test that the enforcer works without calling operator()
-            CHECK_THROWS([]{
+            // The destructor is noexcept(false): a failed enforcer given no message raises
+            // its default one when it goes
+            CHECK_THROWS_WITH_AS([] {
                 auto enforcer = ENFORCE(false);
-                // Manually trigger the error
-                enforcer("Manual trigger");
-            }());
+                (void)enforcer;
+            }(), doctest::Contains("Expression must be true"), std::runtime_error);
         }
         
         SUBCASE("Value pass-through") {
@@ -182,17 +180,6 @@ TEST_SUITE("Enforce Mechanism") {
             bool not_empty = ENFORCE(!s.empty(), "String is empty");
             CHECK(not_empty == true);
         }
-        
-        SUBCASE("Chaining multiple messages") {
-            // Only the first message call should be used
-            try {
-                ENFORCE(false)("First")("Second")("Third");
-                FAIL("Should have thrown");
-            } catch (const std::exception& e) {
-                std::string msg(e.what());
-                CHECK(msg.find("First") != std::string::npos);
-            }
-        }
     }
     
     TEST_CASE("Debug enforce") {
@@ -213,7 +200,7 @@ TEST_SUITE("Enforce Mechanism") {
         SUBCASE("Equal predicate with custom message") {
             try {
                 int x = 5;
-                enforce_eq(x, 6, "x == 6", __FILE__, __LINE__)("x should be 6 but is ", x);
+                ENFORCE_EQ(x, 6, "x should be 6 but is ", x);
                 FAIL("Should have thrown");
             } catch (const std::exception& e) {
                 std::string msg(e.what());

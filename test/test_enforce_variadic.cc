@@ -2,7 +2,23 @@
 #include <failsafe/enforce.hh>
 #include <failsafe/expected.hh>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
+
+namespace {
+    // Whether an enforcer takes a message as a call on it, ENFORCE(expr)("message")
+    template<typename E, typename = void>
+    struct takes_chained_message : std::false_type {};
+
+    template<typename E>
+    struct takes_chained_message<E, std::void_t<decltype(std::declval<E&>()("message"))>> : std::true_type {};
+
+    // The comma in the type would split a macro's arguments
+    using int_or_error = failsafe::expected<int, std::string>;
+}
 
 TEST_SUITE("Variadic enforcement") {
     TEST_CASE("Optional messages and default diagnostics") {
@@ -58,7 +74,7 @@ TEST_SUITE("Variadic enforcement") {
                             doctest::Contains("current"), std::runtime_error);
         CHECK_NOTHROW(ENFORCE(operation(true), diagnostic()));
         CHECK(calls == 2);
-        CHECK(diagnostics == 2); // Preserve the existing eager argument evaluation.
+        CHECK(diagnostics == 1); // only the failed check's message was built
 
         int value = 0;
         int bound = 0;
@@ -90,25 +106,77 @@ TEST_SUITE("Variadic enforcement") {
                             doctest::Contains("custom expected error"), std::runtime_error);
     }
 
-    TEST_CASE("Legacy message calls remain compatible during migration") {
-        CHECK_THROWS_WITH_AS(ENFORCE(false)("legacy"), doctest::Contains("legacy"), std::runtime_error);
-        CHECK_THROWS_WITH_AS(ENFORCE_GT(0, 1)("legacy comparison"),
-                            doctest::Contains("legacy comparison"), std::runtime_error);
-        CHECK_THROWS_WITH_AS(ENFORCE(false)("first")("second"), doctest::Contains("first"), std::runtime_error);
+    TEST_CASE("A message's arguments are evaluated only when the check fails") {
+        int evaluated = 0;
+        const auto counted = [&evaluated] {
+            ++evaluated;
+            return "counted";
+        };
+        int target = 0;
+        std::optional<int> engaged = 1;
+        int_or_error held = 1;
+        CHECK_NOTHROW(ENFORCE(true, "message", counted()));
+        CHECK_NOTHROW(ENFORCE_THROW(true, std::logic_error, counted()));
+        CHECK_NOTHROW(ENFORCE_TRAP(true, counted()));
+        CHECK_NOTHROW(ENFORCE_EQ(1, 1, counted()));
+        CHECK_NOTHROW(ENFORCE_NE(1, 2, counted()));
+        CHECK_NOTHROW(ENFORCE_LT(1, 2, counted()));
+        CHECK_NOTHROW(ENFORCE_GT(2, 1, counted()));
+        CHECK_NOTHROW(ENFORCE_LE(1, 1, counted()));
+        CHECK_NOTHROW(ENFORCE_GE(1, 1, counted()));
+        CHECK_NOTHROW(ENFORCE_IN_RANGE(2, 1, 3, counted()));
+        CHECK_NOTHROW(ENFORCE_NOT_NULL(&target, counted()));
+        CHECK_NOTHROW(ENFORCE_VALID_INDEX(0, 1u, counted()));
+        CHECK_NOTHROW(ENFORCE(engaged, counted()));
+        CHECK_NOTHROW(ENFORCE(std::optional<int>(1), counted()));
+        CHECK_NOTHROW(ENFORCE(held, counted()));
+        CHECK_NOTHROW(ENFORCE(int_or_error(1), counted()));
+        CHECK(evaluated == 0);
+
+        // So a message may name what only a failed check has, such as an expected's error
+        CHECK_NOTHROW(ENFORCE(held.has_value(), "failed with", held.error()));
+
+        CHECK_THROWS_WITH_AS(ENFORCE(false, "message", counted()), doctest::Contains("message counted"),
+                             std::runtime_error);
+        CHECK(evaluated == 1);
+        CHECK_THROWS_WITH_AS(ENFORCE_GT(0, 1, counted()), doctest::Contains("counted"), std::runtime_error);
+        CHECK(evaluated == 2);
     }
 
-    TEST_CASE("Debug checks retain release elision") {
+    TEST_CASE("A message is given with the operands; an enforcer takes no call") {
+        static_assert(!takes_chained_message<decltype(ENFORCE(true))>::value);
+        static_assert(!takes_chained_message<decltype(ENFORCE_GT(1, 0))>::value);
+        static_assert(!takes_chained_message<decltype(ENFORCE(std::optional<int>(1)))>::value);
+        static_assert(!takes_chained_message<decltype(ENFORCE(int_or_error(1)))>::value);
+        CHECK_THROWS_WITH_AS(ENFORCE(false, "first", "second"), doctest::Contains("first second"),
+                             std::runtime_error);
+    }
+
+    TEST_CASE("ENFORCE_VALID_INDEX evaluates its operands once, and names them when it fails") {
+        int index = -1;
+        unsigned size = 3;
+        CHECK_THROWS_WITH_AS(ENFORCE_VALID_INDEX(index++, size++), doctest::Contains("Index out of bounds: -1 for size 3"),
+                             std::runtime_error);
+        CHECK(index == 0);
+        CHECK(size == 4u);
+        CHECK_NOTHROW(ENFORCE_VALID_INDEX(index++, size++));
+        CHECK(index == 1);
+        CHECK(size == 5u);
+        CHECK_THROWS_WITH_AS(ENFORCE_VALID_INDEX(index + 9, size, "index", index + 9), doctest::Contains("index 10"),
+                             std::runtime_error);
+    }
+
+    TEST_CASE("Debug checks retain release elision, and a passing one builds no message") {
         int checks = 0;
         int messages = 0;
         DEBUG_ENFORCE(++checks > 0, "debug", ++messages);
 #ifdef NDEBUG
         CHECK(checks == 0);
-        CHECK(messages == 0);
         DEBUG_ENFORCE(undefined_condition, undefined_message);
 #else
         CHECK(checks == 1);
-        CHECK(messages == 1);
 #endif
+        CHECK(messages == 0);
     }
 
     TEST_CASE("Diagnostics retain the invocation location") {

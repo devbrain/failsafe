@@ -8,7 +8,7 @@
  * - Returns the checked value for further use
  * - Supports custom predicates for validation logic
  * - Supports custom raisers for error handling
- * - Allows chaining with custom error messages
+ * - Takes a custom error message, whose arguments are evaluated only when the check fails
  * - Integrates with the failsafe exception system
  * 
  * Based on concepts from Andrei Alexandrescu's article:
@@ -16,22 +16,16 @@
  * 
  * @example
  * @code
- * // Basic enforcement - throws on null
- * auto ptr = enforce(get_pointer());
- * 
- * // With custom message
- * auto file = enforce(fopen(filename, "r"))("Failed to open file:", filename);
- * 
- * // Custom predicates
- * auto positive = enforce<predicates::greater_than<int>>(value, {0});
- * auto in_bounds = enforce<predicates::in_range<int, int>>(index, {0, size-1});
- * 
- * // Custom exception types
- * auto valid = enforce<predicates::truth, raisers::raiser<std::invalid_argument>>(ptr);
- * 
- * // Convenience functions
- * auto result = enforce_not_null(ptr);
- * auto positive = enforce_positive(value);
+ * // Basic enforcement - throws on false or null, gives the value
+ * auto ptr = ENFORCE(get_pointer());
+ *
+ * // With a custom message, built only when the check fails
+ * auto file = ENFORCE(fopen(filename, "r"), "Failed to open file:", filename);
+ *
+ * // Comparisons, and a custom exception type
+ * auto positive = ENFORCE_GT(value, 0, "Value must be positive");
+ * auto in_bounds = ENFORCE_IN_RANGE(index, 0, size - 1);
+ * auto valid = ENFORCE_THROW(ptr, std::invalid_argument);
  *
  * // std::optional, std::unique_ptr, std::shared_ptr: named arguments are checked in place
  * ENFORCE(slot.texture, "no texture in slot", id);
@@ -368,20 +362,20 @@ namespace failsafe::enforce {
         }
         
         /**
-         * @brief Provide custom error message
-         * 
-         * Call operator allows chaining to provide a custom error message.
-         * 
-         * @tparam Args Message argument types
-         * @param args Arguments for error message formatting
+         * @brief Raise with the message @p message builds, when the check failed
+         * @internal
+         *
+         * The message forms of the macros pass a lambda that builds the message, so its
+         * arguments are evaluated only on failure.
+         *
          * @return Reference to this enforcer
-         * @throws Exception immediately with custom message if enforcement failed
+         * @throws Exception with the message if enforcement failed
          */
-        template<typename... Args>
-        enforcer& operator()(Args&&... args) {
+        template<typename Message>
+        enforcer& on_failure(Message&& message) {
             if (failed_) {
                 handled_ = true;
-                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+                Raiser::raise(file_, line_, std::forward<Message>(message)());
             }
             return *this;
         }
@@ -455,11 +449,13 @@ namespace failsafe::enforce {
             }
         }
 
-        template<typename... Args>
-        expected_enforcer& operator()(Args&&... args) {
+        /// @internal Raise with the message @p message builds, when the check failed (see
+        /// enforcer::on_failure).
+        template<typename Message>
+        expected_enforcer& on_failure(Message&& message) {
             if (failed_) {
                 handled_ = true;
-                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+                Raiser::raise(file_, line_, std::forward<Message>(message)());
             }
             return *this;
         }
@@ -522,11 +518,13 @@ namespace failsafe::enforce {
             }
         }
 
-        template<typename... Args>
-        expected_ref_enforcer& operator()(Args&&... args) {
+        /// @internal Raise with the message @p message builds, when the check failed (see
+        /// enforcer::on_failure).
+        template<typename Message>
+        expected_ref_enforcer& on_failure(Message&& message) {
             if (failed_) {
                 handled_ = true;
-                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+                Raiser::raise(file_, line_, std::forward<Message>(message)());
             }
             return *this;
         }
@@ -574,11 +572,13 @@ namespace failsafe::enforce {
             raise_if_failed();
         }
 
-        template<typename... Args>
-        nullable_enforcer& operator()(Args&&... args) {
+        /// @internal Raise with the message @p message builds, when the check failed (see
+        /// enforcer::on_failure).
+        template<typename Message>
+        nullable_enforcer& on_failure(Message&& message) {
             if (failed_) {
                 handled_ = true;
-                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+                Raiser::raise(file_, line_, std::forward<Message>(message)());
             }
             return *this;
         }
@@ -642,11 +642,13 @@ namespace failsafe::enforce {
             raise_if_failed();
         }
 
-        template<typename... Args>
-        nullable_ref_enforcer& operator()(Args&&... args) {
+        /// @internal Raise with the message @p message builds, when the check failed (see
+        /// enforcer::on_failure).
+        template<typename Message>
+        nullable_ref_enforcer& on_failure(Message&& message) {
             if (failed_) {
                 handled_ = true;
-                Raiser::raise(file_, line_, std::forward<Args>(args)...);
+                Raiser::raise(file_, line_, std::forward<Message>(message)());
             }
             return *this;
         }
@@ -911,12 +913,34 @@ namespace failsafe::detail {
     }
 } // namespace failsafe::detail
 
+namespace failsafe::enforce {
+    /**
+     * @brief Enforce that @p index is valid for @p size, both named in the failure's message
+     * @internal
+     *
+     * The operands are evaluated once, by the call.
+     */
+    template<typename IndexT, typename SizeT>
+    auto enforce_valid_index(const IndexT& index, const SizeT& size, const char* expr, const char* file,
+                             int line) {
+        const bool passed = ::failsafe::detail::is_valid_index(index, size);
+        enforcer<bool> checked(passed, passed, expr, file, line);
+        checked.on_failure([&]() {
+            return ::failsafe::build_message("Index out of bounds:", index, "for size", size);
+        });
+        return checked;
+    }
+} // namespace failsafe::enforce
+
 // Select the plain or message form without optional-comma extensions. The
 // public macros take only ... so calls without a message are valid in C++17.
 // Each dispatch supports up to 64 arguments, including the checked operands.
-// Keeping the message as a call on the enforcer preserves C++17 sequencing:
-// the checked operation completes before diagnostic arguments are evaluated.
+// A message is a lambda that builds it, which the enforcer calls only when the check
+// failed: the checked operation completes first, and the message's arguments are
+// evaluated only on failure.
 // Expand argument tuples in separate steps for MSVC's traditional preprocessor.
+#define FAILSAFE_DETAIL_ENFORCE_LAZY(...) \
+    [&]() { return ::failsafe::build_message(__VA_ARGS__); }
 #define FAILSAFE_DETAIL_ENFORCE_CALL(macro, args) macro args
 #define FAILSAFE_DETAIL_ENFORCE_SELECT_ARGS(args) FAILSAFE_DETAIL_ENFORCE_SELECT args
 #define FAILSAFE_DETAIL_ENFORCE_SELECT(\
@@ -997,7 +1021,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_PLAIN(expr) \
     ::failsafe::enforce::make_enforcer((expr), #expr, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_MESSAGE(expr, ...) \
-    FAILSAFE_DETAIL_ENFORCE_PLAIN(expr)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_PLAIN(expr).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /**
  * @brief Enforce with specific exception type
@@ -1010,7 +1034,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_THROW_PLAIN(expr, ExceptionType) \
     ::failsafe::enforce::make_enforcer_throw<ExceptionType>((expr), #expr, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_THROW_MESSAGE(expr, ExceptionType, ...) \
-    FAILSAFE_DETAIL_ENFORCE_THROW_PLAIN(expr, ExceptionType)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_THROW_PLAIN(expr, ExceptionType).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /**
  * @brief Enforce that always traps to debugger
@@ -1022,7 +1046,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_TRAP_PLAIN(expr) \
     ::failsafe::enforce::make_enforcer_trap((expr), #expr, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_TRAP_MESSAGE(expr, ...) \
-    FAILSAFE_DETAIL_ENFORCE_TRAP_PLAIN(expr)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_TRAP_PLAIN(expr).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @} */ // end of EnforceMacros group
 
@@ -1037,7 +1061,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_EQ_PLAIN(value, expected) \
     ::failsafe::enforce::enforce_eq((value), (expected), #value " == " #expected, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_EQ_MESSAGE(value, expected, ...) \
-    FAILSAFE_DETAIL_ENFORCE_EQ_PLAIN(value, expected)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_EQ_PLAIN(value, expected).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @brief Enforce inequality */
 #define ENFORCE_NE(...) \
@@ -1045,7 +1069,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_NE_PLAIN(value, expected) \
     ::failsafe::enforce::enforce_ne((value), (expected), #value " != " #expected, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_NE_MESSAGE(value, expected, ...) \
-    FAILSAFE_DETAIL_ENFORCE_NE_PLAIN(value, expected)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_NE_PLAIN(value, expected).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @brief Enforce less than */
 #define ENFORCE_LT(...) \
@@ -1053,7 +1077,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_LT_PLAIN(value, bound) \
     ::failsafe::enforce::enforce_lt((value), (bound), #value " < " #bound, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_LT_MESSAGE(value, bound, ...) \
-    FAILSAFE_DETAIL_ENFORCE_LT_PLAIN(value, bound)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_LT_PLAIN(value, bound).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @brief Enforce greater than */
 #define ENFORCE_GT(...) \
@@ -1061,7 +1085,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_GT_PLAIN(value, bound) \
     ::failsafe::enforce::enforce_gt((value), (bound), #value " > " #bound, __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_GT_MESSAGE(value, bound, ...) \
-    FAILSAFE_DETAIL_ENFORCE_GT_PLAIN(value, bound)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_GT_PLAIN(value, bound).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @brief Enforce less than or equal */
 #define ENFORCE_LE(...) \
@@ -1069,7 +1093,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_LE_PLAIN(value, bound) \
     FAILSAFE_DETAIL_ENFORCE_PLAIN((value) <= (bound))
 #define FAILSAFE_DETAIL_ENFORCE_LE_MESSAGE(value, bound, ...) \
-    FAILSAFE_DETAIL_ENFORCE_LE_PLAIN(value, bound)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_LE_PLAIN(value, bound).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @brief Enforce greater than or equal */
 #define ENFORCE_GE(...) \
@@ -1077,7 +1101,7 @@ namespace failsafe::detail {
 #define FAILSAFE_DETAIL_ENFORCE_GE_PLAIN(value, bound) \
     FAILSAFE_DETAIL_ENFORCE_PLAIN((value) >= (bound))
 #define FAILSAFE_DETAIL_ENFORCE_GE_MESSAGE(value, bound, ...) \
-    FAILSAFE_DETAIL_ENFORCE_GE_PLAIN(value, bound)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_GE_PLAIN(value, bound).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @brief Enforce value in range [lower, upper] */
 #define ENFORCE_IN_RANGE(...) \
@@ -1086,7 +1110,7 @@ namespace failsafe::detail {
     ::failsafe::enforce::enforce_in_range((value), (lower), (upper), \
         #value " in [" #lower ", " #upper "]", __FILE__, __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_IN_RANGE_MESSAGE(value, lower, upper, ...) \
-    FAILSAFE_DETAIL_ENFORCE_IN_RANGE_PLAIN(value, lower, upper)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_IN_RANGE_PLAIN(value, lower, upper).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /** @} */ // end of ComparisonMacros group
 
@@ -1107,9 +1131,9 @@ namespace failsafe::detail {
 #define ENFORCE_NOT_NULL(...) \
     FAILSAFE_DETAIL_ENFORCE_DISPATCH_1((FAILSAFE_DETAIL_ENFORCE_NOT_NULL_PLAIN, FAILSAFE_DETAIL_ENFORCE_NOT_NULL_MESSAGE, __VA_ARGS__))
 #define FAILSAFE_DETAIL_ENFORCE_NOT_NULL_PLAIN(ptr) \
-    FAILSAFE_DETAIL_ENFORCE_PLAIN(ptr)("Null pointer: " #ptr)
+    FAILSAFE_DETAIL_ENFORCE_PLAIN(ptr).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY("Null pointer: " #ptr))
 #define FAILSAFE_DETAIL_ENFORCE_NOT_NULL_MESSAGE(ptr, ...) \
-    FAILSAFE_DETAIL_ENFORCE_PLAIN(ptr)(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_PLAIN(ptr).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /**
  * @brief Enforce valid array index
@@ -1122,9 +1146,10 @@ namespace failsafe::detail {
 #define ENFORCE_VALID_INDEX(...) \
     FAILSAFE_DETAIL_ENFORCE_DISPATCH_2((FAILSAFE_DETAIL_ENFORCE_VALID_INDEX_PLAIN, FAILSAFE_DETAIL_ENFORCE_VALID_INDEX_MESSAGE, __VA_ARGS__))
 #define FAILSAFE_DETAIL_ENFORCE_VALID_INDEX_PLAIN(index, size) \
-    FAILSAFE_DETAIL_ENFORCE_PLAIN(::failsafe::detail::is_valid_index(index, size))("Index out of bounds: ", (index), " not in [0, ", (size), ")")
+    ::failsafe::enforce::enforce_valid_index((index), (size), "is_valid_index(" #index ", " #size ")", __FILE__, \
+        __LINE__)
 #define FAILSAFE_DETAIL_ENFORCE_VALID_INDEX_MESSAGE(index, size, ...) \
-    FAILSAFE_DETAIL_ENFORCE_PLAIN(::failsafe::detail::is_valid_index(index, size))(__VA_ARGS__)
+    FAILSAFE_DETAIL_ENFORCE_PLAIN(::failsafe::detail::is_valid_index(index, size)).on_failure(FAILSAFE_DETAIL_ENFORCE_LAZY(__VA_ARGS__))
 
 /**
  * @brief Debug-only enforcement

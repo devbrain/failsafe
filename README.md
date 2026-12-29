@@ -155,15 +155,23 @@ auto data = ENFORCE_THROW(load_data(), std::invalid_argument);
 All `ENFORCE_*` macros accept optional message arguments after their required
 operands, including `ENFORCE_THROW(expr, ExceptionType, message...)` and
 `DEBUG_ENFORCE(expr, message...)`. Calls without a message keep their default
-diagnostics. The checked operation completes before message arguments are
-evaluated; message arguments are still evaluated when the check succeeds.
+diagnostics. The message's arguments are evaluated only when the check fails, after
+the checked operation, so a message may name what only a failure has:
+
+```cpp
+ENFORCE(result.has_value(), "loading failed:", result.error());  // error() runs on failure only
+```
+
+The macros wrap the message in a lambda that captures by reference. So a message
+form is written in a function body (or a default member initializer), not at
+namespace scope, and before C++20 a message cannot name a structured binding.
 `DEBUG_ENFORCE` evaluates neither the check nor its message in release builds.
 
-The result remains an enforcer with `.get()` and implicit value conversion.
-The legacy `ENFORCE(expr)(message...)` spelling remains supported for existing
-consumers. The portable C++17 macro dispatcher supports up to 64 arguments per
-invocation, including the checked operands; parenthesize operands containing
-unprotected commas, such as template arguments.
+The result remains an enforcer with `.get()` and implicit value conversion; it
+takes no message of its own, so `ENFORCE(expr)("message")` does not compile. The
+portable C++17 macro dispatcher supports up to 64 arguments per invocation,
+including the checked operands; parenthesize operands containing unprotected
+commas, such as template arguments.
 
 #### Optionals and smart pointers
 
